@@ -1,0 +1,69 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:15
+    container_name: mcp_postgres
+    restart: always
+    environment:
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: mcp_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U user -d mcp_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build: ./backend
+    container_name: mcp_backend
+    restart: always
+    command: >
+      sh -c "
+        until pg_isready -h postgres -U user; do
+          echo 'Waiting for Postgres...';
+          sleep 2;
+        done;
+        npx prisma generate &&
+        npx prisma migrate deploy &&
+        npm run start:dev
+      "
+    ports:
+      - "8080:8080"
+    environment:
+      DATABASE_URL: postgres://user:password@postgres:5432/mcp_db
+      MCP_URL: http://mock-mcp:4001
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mock-mcp:
+        condition: service_started
+
+  frontend:
+    build: ./frontend
+    container_name: mcp_frontend
+    restart: always
+    command: npm run dev
+    ports:
+      - "3000:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8080
+    depends_on:
+      backend:
+        condition: service_started
+
+  mock-mcp:
+    build: ./mock-mcp
+    container_name: mcp_server
+    restart: always
+    command: npx ts-node server.ts
+    ports:
+      - "4001:4001"
+
+volumes:
+  pgdata:
